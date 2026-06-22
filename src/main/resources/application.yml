@@ -16,7 +16,7 @@ server:
 
 app:
   account-service:
-    url: ${ACCOUNT_SERVICE_URL:http://localhost:8081}
+    url: ${ACCOUNT_SERVICE_URL:http://localhost:8082}
 
 management:
   endpoints:

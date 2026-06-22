@@ -22,6 +22,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -92,6 +95,7 @@ class TransactionServiceTest {
         assertEquals("tx-001", response.getId());
         assertEquals(TransactionStatus.COMPLETED, response.getStatut());
         assertEquals(new BigDecimal("100"), response.getCommission());
+        verify(accountServiceClient).updateBalance("acc-001", new BigDecimal("10000"), "DEPOT");
         verify(eventPublisher).publishTransactionCreated(saved);
     }
 
@@ -137,6 +141,7 @@ class TransactionServiceTest {
 
         assertNotNull(response);
         assertEquals(TransactionStatus.COMPLETED, response.getStatut());
+        verify(accountServiceClient).updateBalance("acc-001", new BigDecimal("5100"), "RETRAIT");
         verify(eventPublisher).publishTransactionCreated(saved);
     }
 
@@ -174,5 +179,26 @@ class TransactionServiceTest {
         when(mockStrategy.getRate()).thenReturn(new BigDecimal("0.01"));
 
         assertThrows(IllegalArgumentException.class, () -> transactionService.withdraw(request));
+    }
+
+    @Test
+    @DisplayName("Réconciliation — met à jour le solde si les transactions indiquent un écart")
+    void reconcileAccountBalance_ShouldUpdateBalance_WhenMismatchExists() {
+        when(accountServiceClient.getAccount("acc-001")).thenReturn(mockAccount);
+        when(transactionRepository.findByAccountId("acc-001")).thenReturn(List.of(
+                Transaction.builder()
+                        .type(com.inf462.transaction.model.enums.TransactionType.DEPOSIT)
+                        .montant(new BigDecimal("1200"))
+                        .commission(BigDecimal.ZERO)
+                        .statut(com.inf462.transaction.model.enums.TransactionStatus.COMPLETED)
+                        .timestamp(Instant.now())
+                        .build()
+        ));
+
+        Map<String, Object> result = transactionService.reconcileAccountBalance("acc-001");
+
+        assertEquals("acc-001", result.get("accountId"));
+        assertEquals(new BigDecimal("1200"), result.get("correction"));
+        verify(accountServiceClient).updateBalance("acc-001", new BigDecimal("1200"), "DEPOT");
     }
 }

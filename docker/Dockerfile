@@ -7,7 +7,7 @@ COPY src ./src
 RUN mvn clean package -DskipTests -B
 
 # Étape 2 : Image de production
-FROM eclipse-temurin:17-jre-alpine
+FROM eclipse-temurin:17-jdk-alpine
 LABEL maintainer="inf462"
 WORKDIR /app
 COPY --from=builder /app/target/*.jar app.jar
