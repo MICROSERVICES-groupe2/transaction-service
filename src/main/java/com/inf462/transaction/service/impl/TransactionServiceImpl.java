@@ -26,6 +26,9 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -41,7 +44,7 @@ public class TransactionServiceImpl implements TransactionService {
     public TransactionResponse deposit(DepositRequest request) {
         AccountDto account = accountServiceClient.getAccount(request.getAccountId());
         
-        if (request.getMontant().compareTo(account.getPlafondDepot()) > 0) {
+        if (account.getPlafondDepot() != null && request.getMontant().compareTo(account.getPlafondDepot()) > 0) {
             throw new IllegalArgumentException("Montant dépasse le plafond de dépôt");
         }
 
@@ -62,6 +65,7 @@ public class TransactionServiceImpl implements TransactionService {
                 .build();
 
         Transaction saved = transactionRepository.save(transaction);
+        accountServiceClient.updateBalance(request.getAccountId(), request.getMontant(), "DEPOT");
         eventPublisher.publishTransactionCreated(saved);
 
         return mapToResponse(saved);
@@ -80,7 +84,7 @@ public class TransactionServiceImpl implements TransactionService {
             throw new IllegalArgumentException("Solde insuffisant pour ce retrait et les commissions");
         }
         
-        if (request.getMontant().compareTo(account.getPlafondRetrait()) > 0) {
+        if (account.getPlafondRetrait() != null && request.getMontant().compareTo(account.getPlafondRetrait()) > 0) {
             throw new IllegalArgumentException("Montant dépasse le plafond de retrait");
         }
 
@@ -98,6 +102,7 @@ public class TransactionServiceImpl implements TransactionService {
                 .build();
 
         Transaction saved = transactionRepository.save(transaction);
+        accountServiceClient.updateBalance(request.getAccountId(), totalDeduction, "RETRAIT");
         eventPublisher.publishTransactionCreated(saved);
 
         return mapToResponse(saved);
@@ -169,6 +174,9 @@ public class TransactionServiceImpl implements TransactionService {
         Transaction savedOut = transactionRepository.save(outTransaction);
         Transaction savedIn = transactionRepository.save(inTransaction);
 
+        accountServiceClient.updateBalance(request.getSourceAccountId(), totalDeduction, "RETRAIT");
+        accountServiceClient.updateBalance(request.getDestinationAccountId(), request.getMontant(), "DEPOT");
+
         eventPublisher.publishTransactionCreated(savedOut);
         eventPublisher.publishTransactionCreated(savedIn);
 
@@ -193,11 +201,64 @@ public class TransactionServiceImpl implements TransactionService {
         return mapToResponse(transaction);
     }
 
+    @Override
+    public Map<String, Object> reconcileAccountBalance(String accountId) {
+        AccountDto account = accountServiceClient.getAccount(accountId);
+        BigDecimal currentBalance = account.getSolde() != null ? account.getSolde() : BigDecimal.ZERO;
+
+        List<Transaction> transactions = transactionRepository.findByAccountId(accountId);
+        transactions.sort(Comparator.comparing(Transaction::getTimestamp,
+                Comparator.nullsLast(Comparator.naturalOrder())));
+
+        BigDecimal expectedBalance = BigDecimal.ZERO;
+        for (Transaction transaction : transactions) {
+            if (transaction.getStatut() != TransactionStatus.COMPLETED) {
+                continue;
+            }
+
+            BigDecimal amount = transaction.getMontant() != null ? transaction.getMontant() : BigDecimal.ZERO;
+            BigDecimal commission = transaction.getCommission() != null ? transaction.getCommission() : BigDecimal.ZERO;
+
+            switch (transaction.getType()) {
+                case DEPOSIT, TRANSFER_IN -> expectedBalance = expectedBalance.add(amount);
+                case WITHDRAW, TRANSFER_OUT -> expectedBalance = expectedBalance.subtract(amount.add(commission));
+                default -> {
+                }
+            }
+        }
+
+        BigDecimal correction = expectedBalance.subtract(currentBalance);
+
+        if (correction.compareTo(BigDecimal.ZERO) > 0) {
+            accountServiceClient.updateBalance(accountId, correction, "DEPOT");
+        } else if (correction.compareTo(BigDecimal.ZERO) < 0) {
+            accountServiceClient.updateBalance(accountId, correction.abs(), "RETRAIT");
+        }
+
+        return Map.of(
+                "accountId", accountId,
+                "currentBalance", currentBalance,
+                "expectedBalance", expectedBalance,
+                "correction", correction,
+                "reconciled", correction.compareTo(BigDecimal.ZERO) != 0
+        );
+    }
+
     private TransactionResponse mapToResponse(Transaction t) {
+        String typeLabel = t.getType().name();
+        if (t.getType() == TransactionType.TRANSFER_OUT || t.getType() == TransactionType.TRANSFER_IN) {
+            typeLabel = "TRANSFER";
+        } else if (t.getType() == TransactionType.WITHDRAW) {
+            typeLabel = "WITHDRAWAL";
+        }
         return TransactionResponse.builder()
                 .id(t.getId())
-                .statut(t.getStatut())
+                .accountId(t.getAccountId())
+                .type(typeLabel)
                 .montant(t.getMontant())
+                .devise(t.getDevise() != null ? t.getDevise() : "XAF")
+                .statut(t.getStatut())
+                .description(t.getDescription())
                 .commission(t.getCommission())
                 .timestamp(t.getTimestamp())
                 .build();

@@ -14,6 +14,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.Map;
+
 @RestController
 @RequestMapping("/api/transactions")
 @RequiredArgsConstructor
@@ -29,6 +31,11 @@ public class TransactionController {
     @PostMapping("/withdraw")
     public ResponseEntity<TransactionResponse> withdraw(@Valid @RequestBody WithdrawRequest request) {
         return new ResponseEntity<>(transactionService.withdraw(request), HttpStatus.CREATED);
+    }
+
+    @PostMapping("/transfer")
+    public ResponseEntity<TransferResponse> transfer(@Valid @RequestBody TransferRequest request) {
+        return new ResponseEntity<>(transactionService.transferInternal(request), HttpStatus.CREATED);
     }
 
     @PostMapping("/transfers/internal")
@@ -50,5 +57,10 @@ public class TransactionController {
     @GetMapping("/{id}")
     public ResponseEntity<TransactionResponse> getTransactionById(@PathVariable String id) {
         return ResponseEntity.ok(transactionService.getTransactionById(id));
+    }
+
+    @PostMapping("/reconcile/{accountId}")
+    public ResponseEntity<Map<String, Object>> reconcileAccountBalance(@PathVariable String accountId) {
+        return ResponseEntity.ok(transactionService.reconcileAccountBalance(accountId));
     }
 }

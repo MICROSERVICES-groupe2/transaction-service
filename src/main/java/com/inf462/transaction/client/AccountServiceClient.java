@@ -8,6 +8,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.reactive.function.client.WebClient;
 
+import java.math.BigDecimal;
+
 @Service
 @RequiredArgsConstructor
 @Slf4j
@@ -23,6 +25,20 @@ public class AccountServiceClient {
         log.info("Calling account-service to get account details for {}", accountId);
         return webClient.get()
                 .uri(accountServiceUrl + "/api/accounts/" + accountId)
+                .retrieve()
+                .bodyToMono(AccountDto.class)
+                .block();
+    }
+
+    @CircuitBreaker(name = "accountService", fallbackMethod = "checkBalanceFallback")
+    public AccountDto updateBalance(String accountId, BigDecimal amount, String type) {
+        log.info("Calling account-service to update balance for account {} with amount {} and type {}", accountId, amount, type);
+        return webClient.put()
+                .uri(accountServiceUrl + "/api/accounts/" + accountId + "/balance")
+                .bodyValue(java.util.Map.of(
+                        "montant", amount,
+                        "type", type
+                ))
                 .retrieve()
                 .bodyToMono(AccountDto.class)
                 .block();
